@@ -1320,6 +1320,24 @@
   #btnRetryLoad{font:inherit;color:var(--brown);background:transparent;border:0;text-decoration:underline;cursor:pointer;padding:4px;}
   #btnRetryLoad[hidden]{display:none;}
   input:disabled,select:disabled{opacity:.72;}
+
+  /* 人數欄位即時驗證 */
+  .numberPair > div{min-width:0;}
+  .numberPair input[aria-invalid="true"],
+  .numberPair input[aria-invalid="true"]:focus{
+    border-color:var(--danger);
+    box-shadow:0 0 0 2px rgba(201,79,67,.12);
+  }
+  .fieldError{
+    margin:8px 0 0;
+    color:#a83128;
+    font-size:clamp(14px,2.1vw,18px);
+    font-weight:800;
+    line-height:1.45;
+    overflow-wrap:anywhere;
+  }
+  .fieldError:empty{display:none;}
+
 </style>
 </head>
 
@@ -1393,13 +1411,15 @@
 
         <div class="numberPair">
           <div>
-            <label>參加人數</label>
-            <input id="s1Total" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" />
+            <label for="s1Total">參加人數</label>
+            <input id="s1Total" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" aria-describedby="s1TotalError" aria-invalid="false" />
+            <p id="s1TotalError" class="fieldError" aria-live="polite"></p>
           </div>
 
           <div>
-            <label>青職人數</label>
-            <input id="s1Young" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" />
+            <label for="s1Young">青職人數</label>
+            <input id="s1Young" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" aria-describedby="s1YoungError" aria-invalid="false" />
+            <p id="s1YoungError" class="fieldError" aria-live="polite"></p>
           </div>
         </div>
       </div>
@@ -1411,13 +1431,15 @@
 
         <div class="numberPair">
           <div>
-            <label>參加人數</label>
-            <input id="s2Total" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" />
+            <label for="s2Total">參加人數</label>
+            <input id="s2Total" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" aria-describedby="s2TotalError" aria-invalid="false" />
+            <p id="s2TotalError" class="fieldError" aria-live="polite"></p>
           </div>
 
           <div>
-            <label>青職人數</label>
-            <input id="s2Young" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" />
+            <label for="s2Young">青職人數</label>
+            <input id="s2Young" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0" aria-describedby="s2YoungError" aria-invalid="false" />
+            <p id="s2YoungError" class="fieldError" aria-live="polite"></p>
           </div>
         </div>
       </div>
@@ -1508,6 +1530,7 @@
     let ready = false;
     let busy = false;
     const numberIds = ['s1Total','s1Young','s2Total','s2Young'];
+    let showRequiredCounts = false;
 
     function apiCall(api, params = {}){
       return new Promise((resolve, reject)=>{
@@ -1643,6 +1666,8 @@
 
     function clearCounts(){
       numberIds.forEach(id => { $(id).value = ''; });
+      showRequiredCounts = false;
+      refreshCountValidation();
     }
 
     function resetAfterReport(){
@@ -1651,14 +1676,40 @@
       clearCounts();
     }
 
-    function validateNonNegInt(val, label){
-      const s = String(val ?? '').trim();
+    function countErrors(requireAll = false){
+      const errors = {};
+      const values = {};
+      numberIds.forEach(id => {
+        const value = $(id).value.trim();
+        values[id] = value;
+        if (!value) {
+          if (requireAll) errors[id] = '請填寫人數';
+        } else if (!/^\d+$/.test(value)) {
+          errors[id] = '請輸入非負整數';
+        } else if (!Number.isSafeInteger(Number(value))) {
+          errors[id] = '超出有效整數範圍';
+        }
+      });
+      for (const [total, young] of [['s1Total','s1Young'],['s2Total','s2Young']]) {
+        if (values[total] && values[young] && !errors[total] && !errors[young] &&
+            Number(values[young]) > Number(values[total])) {
+          errors[young] = '青職人數不得大於參加人數';
+        }
+      }
+      return errors;
+    }
 
-      if (s === '') return `${label} 不可空白`;
-      if (!/^\d+$/.test(s)) return `${label} 必須是非負整數`;
-      if (!Number.isSafeInteger(Number(s))) return `${label} 超出有效整數範圍`;
-
-      return '';
+    function refreshCountValidation(){
+      const liveErrors = countErrors(false);
+      const errors = showRequiredCounts ? countErrors(true) : liveErrors;
+      numberIds.forEach(id => {
+        const message = errors[id] || '';
+        const errorEl = $(id + 'Error');
+        if (errorEl.textContent !== message) errorEl.textContent = message;
+        $(id).setAttribute('aria-invalid', message ? 'true' : 'false');
+      });
+      $('btnSubmit').disabled = busy || !ready || Object.keys(liveErrors).length > 0;
+      return errors;
     }
 
     function collectPayload(){
@@ -1678,31 +1729,20 @@
       if (!payload.careArea) return {ok:false, msg:'請選擇照顧區'};
       if (!payload.venue) return {ok:false, msg:'請選擇場地'};
 
-      let e = '';
-
-      e = validateNonNegInt(payload.s1Total,'第一堂參加人數');
-      if (e) return {ok:false, msg:e};
-
-      e = validateNonNegInt(payload.s1Young,'第一堂青職人數');
-      if (e) return {ok:false, msg:e};
-
-      e = validateNonNegInt(payload.s2Total,'第二堂參加人數');
-      if (e) return {ok:false, msg:e};
-
-      e = validateNonNegInt(payload.s2Young,'第二堂青職人數');
-      if (e) return {ok:false, msg:e};
-
-      if (Number(payload.s1Young) > Number(payload.s1Total)) return {ok:false,msg:'第一堂青職人數不得大於參加人數'};
-      if (Number(payload.s2Young) > Number(payload.s2Total)) return {ok:false,msg:'第二堂青職人數不得大於參加人數'};
+      showRequiredCounts = true;
+      const errors = refreshCountValidation();
+      const firstError = numberIds.find(id => errors[id]);
+      if (firstError) return {ok:false, field:firstError};
       return {ok:true, payload};
     }
 
     function setSubmitting(isSubmitting){
       busy = isSubmitting;
       const locked = busy || !ready;
-      ['btnSubmit','btnReset','btnOpenSheet','dayNo','careArea',...numberIds].forEach(id => { $(id).disabled = locked; });
+      ['btnReset','btnOpenSheet','dayNo','careArea',...numberIds].forEach(id => { $(id).disabled = locked; });
       $('venue').disabled = locked || !$('careArea').value || $('venue').options.length <= 1;
       ['btnCloseSheet','btnApplyManual','btnClearTraining','btnChangePwd','manualYear','manualMonth','pwdOld','pwdNew','pwdNew2','btnRetryLoad'].forEach(id => { $(id).disabled = busy; });
+      refreshCountValidation();
     }
 
     function updateVenueByCareArea(){
@@ -1750,6 +1790,10 @@
         .finally(() => setSubmitting(false));
     }
 
+    numberIds.forEach(id => {
+      $(id).addEventListener('input', refreshCountValidation);
+      $(id).addEventListener('change', refreshCountValidation);
+    });
     $('careArea').addEventListener('change', updateVenueByCareArea);
     $('btnRetryLoad').addEventListener('click', init);
     $('toast').addEventListener('click', () => $('toast').classList.remove('show'));
@@ -1909,7 +1953,11 @@
     $('btnSubmit').addEventListener('click', async ()=>{
       if (!ready || busy) return;
       const v = collectPayload();
-      if (!v.ok) return showToast(v.msg, false);
+      if (!v.ok) {
+        if (v.field) $(v.field).focus();
+        else showToast(v.msg, false);
+        return;
+      }
       const payload = Object.fromEntries(Object.entries(v.payload).map(([k,val]) => [k,String(val).trim()]));
       setSubmitting(true);
       $('btnSubmit').textContent = '送出中…';
