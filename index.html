@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <title>半年度訓練夜間班人數回報系統</title>
+  <title>夜間班特會人數回報</title>
 
 <style>
   :root{
@@ -797,12 +797,12 @@
     }
 
     .numberPair{
-      grid-template-columns:1fr;
-      gap:19px;
+      grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      gap:10px;
     }
 
     .numberPair label{
-      font-size:26px;
+      font-size:21px;
     }
 
     .numberPair input{
@@ -982,10 +982,10 @@
       font-size:23px;
     }
 
-    label,
-    .numberPair label{
+    label{
       font-size:24px;
     }
+    .numberPair label{font-size:19px;}
 
     select,
     input[type="text"],
@@ -1062,11 +1062,17 @@
     }
 
     .hero{
-      display:none;
+      display:block;
+      padding:22px 26px;
+      backdrop-filter:none;
+    }
+
+    .hero h1{
+      font-size:34px;
     }
 
     .card{
-      margin:0 auto;
+      margin:18px auto 0;
       width:100%;
       max-width:860px;
       border-radius:34px;
@@ -1308,6 +1314,12 @@
       line-height:1.25;
     }
   }
+  .toast.bad .msg{font-size:clamp(19px,4vw,30px);line-height:1.5;overflow-wrap:anywhere;}
+  .toast.ok .msg{font-size:clamp(22px,5vw,36px);overflow-wrap:anywhere;}
+  .chip[role="status"]{white-space:normal;}
+  #btnRetryLoad{font:inherit;color:var(--brown);background:transparent;border:0;text-decoration:underline;cursor:pointer;padding:4px;}
+  #btnRetryLoad[hidden]{display:none;}
+  input:disabled,select:disabled{opacity:.72;}
 </style>
 </head>
 
@@ -1319,14 +1331,15 @@
           <div class="logo" aria-hidden="true"></div>
 
           <div style="min-width:0">
-            <h1>夜間班人數回報</h1>
+            <h1>夜間班特會人數回報</h1>
             <p class="sub">6 天 × 每天 2 堂｜回報參加人數與青職人數</p>
           </div>
         </div>
 
-        <div class="chip">
+        <div class="chip" role="status">
           <span class="chipDot"></span>
           <b id="loadState">載入中</b>
+          <button id="btnRetryLoad" type="button" hidden>重新載入</button>
         </div>
       </div>
     </header>
@@ -1435,6 +1448,7 @@
           <label>月份</label>
           <select id="manualMonth">
             <option value="">請選擇</option>
+            <option value="6">6</option>
             <option value="7">7</option>
             <option value="12">12</option>
           </select>
@@ -1472,14 +1486,14 @@
           </div>
 
           <div class="hint">
-            需先輸入現有密碼才能修改。預設密碼：76236250
+            需先輸入現有密碼才能修改。
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <div id="toast" class="toast">
+  <div id="toast" class="toast" role="status" aria-live="polite">
     <div class="msg" id="toastMsg"></div>
   </div>
 
@@ -1491,6 +1505,9 @@
     let trainingText = '';
     let careAreaToVenues = {};
     let adminPass = '';
+    let ready = false;
+    let busy = false;
+    const numberIds = ['s1Total','s1Young','s2Total','s2Young'];
 
     function apiCall(api, params = {}){
       return new Promise((resolve, reject)=>{
@@ -1566,7 +1583,7 @@
 
       showToast._tm = setTimeout(()=>{
         t.classList.remove('show');
-      }, 2600);
+      }, ok ? 2600 : 7500);
     }
 
     function setLoadState(text){
@@ -1620,10 +1637,18 @@
 
       setSelectOptions($('venue'), [], '請先選照顧區');
 
-      $('s1Total').value = '';
-      $('s1Young').value = '';
-      $('s2Total').value = '';
-      $('s2Young').value = '';
+      clearCounts();
+      $('venue').disabled = true;
+    }
+
+    function clearCounts(){
+      numberIds.forEach(id => { $(id).value = ''; });
+    }
+
+    function resetAfterReport(){
+      // 同日、同照顧區連續回報：保留天數及照顧區，清空場地與人數。
+      $('venue').value = '';
+      clearCounts();
     }
 
     function validateNonNegInt(val, label){
@@ -1631,6 +1656,7 @@
 
       if (s === '') return `${label} 不可空白`;
       if (!/^\d+$/.test(s)) return `${label} 必須是非負整數`;
+      if (!Number.isSafeInteger(Number(s))) return `${label} 超出有效整數範圍`;
 
       return '';
     }
@@ -1666,22 +1692,17 @@
       e = validateNonNegInt(payload.s2Young,'第二堂青職人數');
       if (e) return {ok:false, msg:e};
 
+      if (Number(payload.s1Young) > Number(payload.s1Total)) return {ok:false,msg:'第一堂青職人數不得大於參加人數'};
+      if (Number(payload.s2Young) > Number(payload.s2Total)) return {ok:false,msg:'第二堂青職人數不得大於參加人數'};
       return {ok:true, payload};
     }
 
     function setSubmitting(isSubmitting){
-      $('btnSubmit').disabled = isSubmitting;
-      $('btnReset').disabled = isSubmitting;
-      $('btnOpenSheet').disabled = isSubmitting;
-
-      $('btnCloseSheet').disabled = isSubmitting;
-      $('btnApplyManual').disabled = isSubmitting;
-      $('btnClearTraining').disabled = isSubmitting;
-      $('btnChangePwd').disabled = isSubmitting;
-
-      $('careArea').disabled = isSubmitting;
-      $('venue').disabled = isSubmitting;
-      $('dayNo').disabled = isSubmitting;
+      busy = isSubmitting;
+      const locked = busy || !ready;
+      ['btnSubmit','btnReset','btnOpenSheet','dayNo','careArea',...numberIds].forEach(id => { $(id).disabled = locked; });
+      $('venue').disabled = locked || !$('careArea').value || $('venue').options.length <= 1;
+      ['btnCloseSheet','btnApplyManual','btnClearTraining','btnChangePwd','manualYear','manualMonth','pwdOld','pwdNew','pwdNew2','btnRetryLoad'].forEach(id => { $(id).disabled = busy; });
     }
 
     function updateVenueByCareArea(){
@@ -1693,6 +1714,7 @@
       setSelectOptions($('venue'), venues, care ? '請選擇' : '請先選照顧區');
 
       $('venue').value = '';
+      $('venue').disabled = busy || !ready || !venues.length;
     }
 
     function promptPasswordOnce_(){
@@ -1704,33 +1726,33 @@
     }
 
     function init(){
+      if (busy) return;
+      ready = false;
+      setSubmitting(true);
       setLoadState('載入中');
-
+      $('btnRetryLoad').hidden = true;
       apiCall('initData')
-        .then((res)=>{
-          if (!res || !res.ok){
-            setLoadState('失敗');
-            showToast(res?.message || '初始化失敗', false);
-            return;
-          }
-
+        .then(res => {
+          if (!res || !res.ok) throw new Error(res?.message || '初始化失敗');
           trainingText = (res.trainingText || '').trim();
           setTrainingDisplay();
-
           careAreaToVenues = res.careAreaToVenues || {};
-
           setSelectOptions($('careArea'), res.careAreas || []);
           setSelectOptions($('venue'), [], '請先選照顧區');
-
+          ready = true;
           setLoadState('就緒');
         })
-        .catch((err)=>{
-          setLoadState('失敗');
+        .catch(err => {
+          setLoadState('載入失敗');
+          $('btnRetryLoad').hidden = false;
           showToast(String(err.message || err), false);
-        });
+        })
+        .finally(() => setSubmitting(false));
     }
 
     $('careArea').addEventListener('change', updateVenueByCareArea);
+    $('btnRetryLoad').addEventListener('click', init);
+    $('toast').addEventListener('click', () => $('toast').classList.remove('show'));
 
     $('btnOpenSheet').addEventListener('click', ()=>{
       const p = promptPasswordOnce_();
@@ -1752,7 +1774,7 @@
 
           adminPass = p;
 
-          const m = (trainingText || '').match(/^(\d{4})年(7|12)月半年度訓練$/);
+          const m = (trainingText || '').match(/^(\d{4})年(6|7|12)月半年度訓練$/);
 
           $('manualYear').value = m ? m[1] : '';
           $('manualMonth').value = m ? m[2] : '';
@@ -1770,7 +1792,7 @@
     $('btnCloseSheet').addEventListener('click', closeSheet);
 
     $('sheetMask').addEventListener('click', (e)=>{
-      if (e.target === $('sheetMask')) closeSheet();
+      if (!busy && e.target === $('sheetMask')) closeSheet();
     });
 
     $('btnApplyManual').addEventListener('click', ()=>{
@@ -1779,8 +1801,8 @@
       const y = String($('manualYear').value || '').trim();
       const m = String($('manualMonth').value || '').trim();
 
-      if (!/^\d{4}$/.test(y)) return showToast('年份請輸入 4 位數，例如 2026', false);
-      if (!/^(7|12)$/.test(m)) return showToast('月份請選 7 或 12', false);
+      if (!/^\d{4}$/.test(y) || Number(y)<2000 || Number(y)>2100) return showToast('年份須介於 2000 至 2100', false);
+      if (!/^(6|7|12)$/.test(m)) return showToast('月份請選 6、7 或 12', false);
 
       const newText = buildTrainingText(y, m);
 
@@ -1798,7 +1820,9 @@
             return;
           }
 
+          const previousTraining = trainingText;
           trainingText = (res.trainingText || newText).trim();
+          if (previousTraining !== trainingText) resetForm();
           setTrainingDisplay();
 
           showToast('已套用年度訓練', true);
@@ -1827,6 +1851,7 @@
           }
 
           trainingText = '';
+          resetForm();
           setTrainingDisplay();
 
           showToast('已清除年度訓練', true);
@@ -1881,42 +1906,31 @@
       showToast('已清空', true);
     });
 
-    $('btnSubmit').addEventListener('click', ()=>{
+    $('btnSubmit').addEventListener('click', async ()=>{
+      if (!ready || busy) return;
       const v = collectPayload();
-
       if (!v.ok) return showToast(v.msg, false);
-
-      const payloadSnapshot = {
-        trainingText: v.payload.trainingText,
-        dayNo: v.payload.dayNo,
-        careArea: v.payload.careArea,
-        venue: v.payload.venue,
-        s1Total: String(v.payload.s1Total || '').trim(),
-        s1Young: String(v.payload.s1Young || '').trim(),
-        s2Total: String(v.payload.s2Total || '').trim(),
-        s2Young: String(v.payload.s2Young || '').trim()
-      };
-
+      const payload = Object.fromEntries(Object.entries(v.payload).map(([k,val]) => [k,String(val).trim()]));
       setSubmitting(true);
-
-      apiCall('submitReport', {
-        payload: JSON.stringify(payloadSnapshot)
-      })
-        .then((res)=>{
-          setSubmitting(false);
-
-          if (!res || !res.ok){
-            showToast(res?.message || '送出失敗', false);
-            return;
-          }
-
-          showToast(res.message || '送出成功', true);
-          resetForm();
-        })
-        .catch((err)=>{
-          setSubmitting(false);
-          showToast(String(err.message || err), false);
-        });
+      $('btnSubmit').textContent = '送出中…';
+      setLoadState('回報送出中');
+      try {
+        const res = await apiCall('submitReport', {payload:JSON.stringify(payload)});
+        if (!res || !res.ok) {
+          showToast(res?.message || '送出失敗', false);
+          setLoadState('回報未完成');
+          return;
+        }
+        showToast(res.message || '回報成功', true);
+        setLoadState('回報完成');
+        resetAfterReport();
+      } catch(err) {
+        setLoadState('結果待確認');
+        showToast('尚未確認是否已寫入。請保留原資料再次送出，系統會防止相同回報重複寫入。', false);
+      } finally {
+        $('btnSubmit').textContent = '送出回報';
+        setSubmitting(false);
+      }
     });
 
     init();
